@@ -81,31 +81,60 @@ def scan_filesystems(path, start, length, chunk=32 << 20):
     return found
 
 
+def valid_ext4(path, offset):
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset + 1024)
+            sb = f.read(1024)
+        if len(sb) < 1024 or struct.unpack_from("<H", sb, 0x38)[0] != 0xEF53:
+            return False
+        blocks = struct.unpack_from("<I", sb, 0x04)[0]
+        logbs = struct.unpack_from("<I", sb, 0x18)[0]
+        return 0 < blocks < 0x40000000 and logbs <= 6
+    except OSError:
+        return False
+
+
 def mount_partition(disk, offset, kind, mnt):
-    opts = f"loop,ro,offset={offset}"
-    run(["mount", "-t", kind, "-o", opts, disk, mnt])
+    opts = [f"loop,ro,offset={offset}"]
+    if kind == "ext4":
+        opts.append("noload")  # skip journal replay on a read-only image
+    last = None
+    for opt in (",".join(opts), f"loop,ro,offset={offset}"):
+        try:
+            run(["mount", "-t", kind, "-o", opt, disk, mnt], stdout=subprocess.DEVNULL)
+            return
+        except subprocess.CalledProcessError as e:
+            last = e
+    raise last
 
 
 def looks_like_system(root):
-    return (os.path.exists(os.path.join(root, "bin", "app_process64"))
-            and os.path.exists(os.path.join(root, "framework", "framework.jar"))
-            and os.path.isdir(os.path.join(root, "priv-app")))
+    has_proc = (os.path.exists(os.path.join(root, "bin", "app_process64"))
+                or os.path.exists(os.path.join(root, "bin", "app_process")))
+    return (has_proc
+            and os.path.isdir(os.path.join(root, "priv-app"))
+            and os.path.isdir(os.path.join(root, "framework")))
 
 
 def find_system_partition(disk, offset, size, work):
     cands = scan_filesystems(disk, offset, size)
-    print(f"filesystem candidates: {[(hex(o), k) for o, k in cands]}", flush=True)
+    print(f"filesystem candidates: {len(cands)}", flush=True)
     for i, (off, kind) in enumerate(cands):
+        if kind == "ext4" and not valid_ext4(disk, off):
+            continue
         mnt = os.path.join(work, f"cand{i}")
         os.makedirs(mnt, exist_ok=True)
         try:
             mount_partition(disk, off, kind, mnt)
         except subprocess.CalledProcessError:
             print(f"  {hex(off)} {kind}: mount failed", flush=True)
+            shutil.rmtree(mnt, ignore_errors=True)
             continue
         try:
+            entries = sorted(os.listdir(mnt))[:10]
             ok = looks_like_system(mnt)
-            print(f"  {hex(off)} {kind}: system={ok}", flush=True)
+            print(f"  {hex(off)} {kind}: system={ok} entries={entries}", flush=True)
             if ok:
                 return off, kind, mnt
         finally:

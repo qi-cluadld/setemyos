@@ -43,6 +43,8 @@ BASE = Image.fromarray(base_background()).filter(ImageFilter.GaussianBlur(0.6))
 
 font_path = None
 for cand in (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     r"C:\Windows\Fonts\seguisb.ttf",
     r"C:\Windows\Fonts\segoeuil.ttf",
     r"C:\Windows\Fonts\arial.ttf",

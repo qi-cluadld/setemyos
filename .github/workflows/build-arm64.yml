@@ -80,7 +80,7 @@ jobs:
           sudo -E python3 tools/build_arm64_gsi.py \
             --disk "$ANDROID_SDK_ROOT/system-images/android-37.0/google_apis/arm64-v8a/system.img" \
             --payload system/overlay \
-            --out artifacts/SetemyOS-1.0-arm64-v8a-system.img 2>&1 | tail -80
+            --out artifacts/SetemyOS-1.0-arm64-v8a-system.img
 
       - name: Split image for upload
         if: always()
