@@ -117,6 +117,23 @@ def looks_like_system(root):
             and os.path.isdir(os.path.join(root, "framework")))
 
 
+def probe(root):
+    bp = os.path.join(root, "build.prop")
+    flavor = ""
+    if os.path.exists(bp):
+        for line in open(bp, encoding="utf-8", errors="ignore").readlines()[:40]:
+            if line.startswith("ro.build.flavor") or line.startswith("ro.product.name"):
+                flavor += line.strip() + " "
+    return {
+        "app_process": os.path.exists(os.path.join(root, "bin", "app_process64"))
+                        or os.path.exists(os.path.join(root, "bin", "app_process")),
+        "framework": os.path.isdir(os.path.join(root, "framework")),
+        "priv-app": os.path.isdir(os.path.join(root, "priv-app")),
+        "apex": os.path.isdir(os.path.join(root, "apex")),
+        "prop": flavor.strip(),
+    }
+
+
 def find_system_partition(disk, offset, size, work):
     cands = scan_filesystems(disk, offset, size)
     print(f"filesystem candidates: {len(cands)}", flush=True)
@@ -128,17 +145,23 @@ def find_system_partition(disk, offset, size, work):
         try:
             mount_partition(disk, off, kind, mnt)
         except subprocess.CalledProcessError:
-            print(f"  {hex(off)} {kind}: mount failed", flush=True)
             shutil.rmtree(mnt, ignore_errors=True)
             continue
         try:
-            entries = sorted(os.listdir(mnt))[:10]
-            ok = looks_like_system(mnt)
-            print(f"  {hex(off)} {kind}: system={ok} entries={entries}", flush=True)
-            if ok:
-                return off, kind, mnt
-        finally:
+            entries = sorted(os.listdir(mnt))[:14]
+        except OSError as e:
+            print(f"  {hex(off)} {kind}: listdir failed {e}", flush=True)
             subprocess.run(["umount", mnt], check=False)
+            shutil.rmtree(mnt, ignore_errors=True)
+            continue
+
+        p = probe(mnt)
+        print(f"  {hex(off)} {kind}: {p} entries={entries}", flush=True)
+        if p["app_process"] and p["framework"] and p["priv-app"]:
+            print(f"  -> system partition: {hex(off)} ({kind})", flush=True)
+            return off, kind, mnt
+
+        subprocess.run(["umount", mnt], check=False)
         shutil.rmtree(mnt, ignore_errors=True)
     raise SystemExit("system partition not found")
 
