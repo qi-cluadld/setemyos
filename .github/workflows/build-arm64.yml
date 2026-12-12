@@ -1,0 +1,107 @@
+name: build-arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ANDROID_SDK_ROOT: ${{ github.workspace }}/android-sdk
+      ANDROID_HOME: ${{ github.workspace }}/android-sdk
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+              zip unzip attr e2fsprogs python3 python3-pip curl
+          df -h /
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        run: |
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          curl -sSLo /tmp/cmdline.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+          unzip -q /tmp/cmdline.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
+          mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-37.0" "build-tools;37.0.0" \
+              "system-images;android-37.0;google_apis;arm64-v8a"
+          df -h /
+
+      - name: Build APKs
+        run: |
+          chmod +x build/build-app.sh
+          ./build/build-app.sh all
+          ls -l artifacts/*.apk
+
+      - name: Boot animation
+        run: |
+          pip3 install --quiet pillow numpy
+          python3 tools/make_bootanimation.py
+          ls -lh system/overlay/media/
+
+      - name: Flashable zip
+        run: python3 tools/make_flashable.py
+
+      - name: Assemble /system payload
+        run: |
+          for pair in launcher:SetemyLauncher shell:SetemyShell settings:SetemySettings; do
+            src="${pair%%:*}"; dst="${pair##*:}"
+            mkdir -p "system/overlay/priv-app/$dst"
+            cp "artifacts/$src.apk" "system/overlay/priv-app/$dst/$dst.apk"
+          done
+          find system/overlay -type f | sort
+
+      - name: Build arm64 system image
+        run: |
+          set -o pipefail
+          sudo -E python3 tools/build_arm64_gsi.py \
+            --disk "$ANDROID_SDK_ROOT/system-images/android-37.0/google_apis/arm64-v8a/system.img" \
+            --payload system/overlay \
+            --out artifacts/SetemyOS-1.0-arm64-v8a-system.img 2>&1 | tail -80
+
+      - name: Split image for upload
+        if: always()
+        run: |
+          cd artifacts
+          ls -lh
+          if [ -f SetemyOS-1.0-arm64-v8a-system.img ]; then
+            split -b 1500M -d SetemyOS-1.0-arm64-v8a-system.img SetemyOS-arm64.img.part
+            sha256sum SetemyOS-1.0-arm64-v8a-system.img > SetemyOS-arm64.img.sha256
+            rm SetemyOS-1.0-arm64-v8a-system.img
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setemyos-arm64
+          path: |
+            artifacts/*.zip
+            artifacts/*.apk
+            artifacts/SetemyOS-arm64.img.part*
+            artifacts/SetemyOS-arm64.img.sha256
+          if-no-files-found: warn
+          retention-days: 14

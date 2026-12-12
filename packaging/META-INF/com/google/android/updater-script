@@ -1,0 +1,9 @@
+ui_print("SetemyOS 1.0 (Aurora) - Android 17");
+package_extract_dir("system", "/system");
+set_perm_recursive(0, 0, 0755, 0644, "/system/priv-app/SetemyLauncher");
+set_perm_recursive(0, 0, 0755, 0644, "/system/priv-app/SetemyShell");
+set_perm_recursive(0, 0, 0755, 0644, "/system/priv-app/SetemySettings");
+set_perm(0, 0, 0644, "/system/media/bootanimation.zip");
+set_perm(0, 0, 0755, "/system/etc/setemyos/setup.sh");
+set_perm(0, 0, 0644, "/system/etc/permissions/60-setemyos.xml");
+ui_print("done - reboot, then: adb shell sh /system/etc/setemyos/setup.sh");

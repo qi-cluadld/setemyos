@@ -1,0 +1,7 @@
+artifacts/
+android-sdk/
+.keys/
+system/overlay/media/part0/
+system/overlay/media/desc.txt
+system/overlay/media/bootanimation.zip
+*.log

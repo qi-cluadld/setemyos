@@ -1,0 +1,6 @@
+# SetemyOS build identity written into /system/build.prop
+# Read back on device with: adb shell getprop ro.setemyos.version
+ro.setemyos.version=1.0
+ro.setemyos.codename=Aurora
+ro.setemyos.based_on=Android 17 (API 37)
+ro.setemyos.build_date=2026-12-11
