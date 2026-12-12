@@ -117,29 +117,50 @@ def looks_like_system(root):
             and os.path.isdir(os.path.join(root, "framework")))
 
 
+def ext4_size(path, offset):
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset + 1024)
+            sb = f.read(1024)
+        blocks = struct.unpack_from("<I", sb, 0x04)[0]
+        logbs = struct.unpack_from("<I", sb, 0x18)[0]
+        return blocks * (1024 << logbs)
+    except Exception:
+        return 0
+
+
 def probe(root):
-    bp = os.path.join(root, "build.prop")
+    bases = [root, os.path.join(root, "system")]
+    found = None
+    for base in bases:
+        has_proc = (os.path.exists(os.path.join(base, "bin", "app_process64"))
+                    or os.path.exists(os.path.join(base, "bin", "app_process")))
+        has_fw = os.path.isdir(os.path.join(base, "framework"))
+        has_priv = os.path.isdir(os.path.join(base, "priv-app"))
+        if has_proc and has_fw and has_priv:
+            found = base
+            break
+    bp = None
+    for base in bases:
+        cand = os.path.join(base, "build.prop")
+        if os.path.exists(cand):
+            bp = cand
+            break
     flavor = ""
-    if os.path.exists(bp):
-        for line in open(bp, encoding="utf-8", errors="ignore").readlines()[:40]:
-            if line.startswith("ro.build.flavor") or line.startswith("ro.product.name"):
+    if bp:
+        for line in open(bp, encoding="utf-8", errors="ignore").readlines()[:60]:
+            if line.startswith(("ro.build.flavor", "ro.product.name", "ro.system.build")):
                 flavor += line.strip() + " "
-    return {
-        "app_process": os.path.exists(os.path.join(root, "bin", "app_process64"))
-                        or os.path.exists(os.path.join(root, "bin", "app_process")),
-        "framework": os.path.isdir(os.path.join(root, "framework")),
-        "priv-app": os.path.isdir(os.path.join(root, "priv-app")),
-        "apex": os.path.isdir(os.path.join(root, "apex")),
-        "prop": flavor.strip(),
-    }
+    return found, flavor.strip()
 
 
 def find_system_partition(disk, offset, size, work):
     cands = scan_filesystems(disk, offset, size)
     print(f"filesystem candidates: {len(cands)}", flush=True)
     for i, (off, kind) in enumerate(cands):
-        if kind == "ext4" and not valid_ext4(disk, off):
-            continue
+        if kind == "ext4":
+            if not valid_ext4(disk, off) or ext4_size(disk, off) < (200 << 20):
+                continue
         mnt = os.path.join(work, f"cand{i}")
         os.makedirs(mnt, exist_ok=True)
         try:
@@ -148,18 +169,18 @@ def find_system_partition(disk, offset, size, work):
             shutil.rmtree(mnt, ignore_errors=True)
             continue
         try:
-            entries = sorted(os.listdir(mnt))[:14]
+            entries = sorted(os.listdir(mnt))
         except OSError as e:
             print(f"  {hex(off)} {kind}: listdir failed {e}", flush=True)
             subprocess.run(["umount", mnt], check=False)
             shutil.rmtree(mnt, ignore_errors=True)
             continue
 
-        p = probe(mnt)
-        print(f"  {hex(off)} {kind}: {p} entries={entries}", flush=True)
-        if p["app_process"] and p["framework"] and p["priv-app"]:
-            print(f"  -> system partition: {hex(off)} ({kind})", flush=True)
-            return off, kind, mnt
+        base, flavor = probe(mnt)
+        print(f"  {hex(off)} {kind}: match={base is not None} flavor={flavor!r} entries={entries[:20]}", flush=True)
+        if base:
+            print(f"  -> system root at {base}", flush=True)
+            return base, mnt
 
         subprocess.run(["umount", mnt], check=False)
         shutil.rmtree(mnt, ignore_errors=True)
@@ -282,14 +303,13 @@ def main():
         raise SystemExit("no super partition")
     _, off, size = sup
 
-    sys_off, kind, mnt = find_system_partition(args.disk, off, size, work)
-    print(f"system partition at {hex(sys_off)} ({kind})", flush=True)
+    sys_base, sys_mnt = find_system_partition(args.disk, off, size, work)
 
     tree = os.path.join(work, "tree")
     try:
-        copy_tree(mnt, tree)
+        copy_tree(sys_base, tree)
     finally:
-        subprocess.run(["umount", mnt], check=False)
+        subprocess.run(["umount", sys_mnt], check=False)
 
     apply_payload(tree, args.payload)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
